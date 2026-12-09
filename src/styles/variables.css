@@ -1,0 +1,102 @@
+:root,
+[data-theme='dark'] {
+  /* Reference Studio Dark Palette */
+  --bg-main: #11131b;
+  --bg-surface: #161821;
+  --bg-secondary: #1d1f2a;
+  --bg-elevated: #282a36;
+  --bg-media-matte: #0b0d13;
+
+  --text-main: #e1e2ed;
+  --text-secondary: #a7aabb;
+  --text-muted: #72768a;
+
+  --border-color: #2e3240;
+  --border-subtle: #242734;
+  --border-focus: #3b82f6;
+
+  --accent-primary: #2563eb;
+  --accent-primary-hover: #1d4ed8;
+  --accent-primary-tint: rgba(37, 99, 235, 0.14);
+
+  --wave-original: #dc4c3e;
+  --wave-original-bg: rgba(220, 76, 62, 0.08);
+  --wave-original-border: rgba(220, 76, 62, 0.28);
+
+  --wave-enhanced: #0f9d8f;
+  --wave-enhanced-bg: rgba(15, 157, 143, 0.08);
+  --wave-enhanced-border: rgba(15, 157, 143, 0.28);
+
+  --status-success: #15803d;
+  --status-success-text: #4ade80;
+  --status-success-bg: rgba(21, 128, 61, 0.16);
+
+  --status-error: #ba1a1a;
+  --status-error-text: #f87171;
+  --status-error-bg: rgba(186, 26, 26, 0.16);
+
+  --status-warning-text: #fbbf24;
+  --status-warning-bg: rgba(245, 158, 11, 0.12);
+  --status-warning-border: rgba(245, 158, 11, 0.3);
+
+  --slider-track: #2e3240;
+  --toggle-track: #2e3240;
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme='light'] {
+  --bg-main: #f3f4f8;
+  --bg-surface: #ffffff;
+  --bg-secondary: #ebedf4;
+  --bg-elevated: #e1e4ee;
+  --bg-media-matte: #14161f;
+
+  --text-main: #14161f;
+  --text-secondary: #4e5366;
+  --text-muted: #6e748a;
+
+  --border-color: #d2d6e4;
+  --border-subtle: #e2e5ef;
+  --border-focus: #2563eb;
+
+  --accent-primary: #2563eb;
+  --accent-primary-hover: #1d4ed8;
+  --accent-primary-tint: rgba(37, 99, 235, 0.1);
+
+  --wave-original: #dc4c3e;
+  --wave-original-bg: rgba(220, 76, 62, 0.06);
+  --wave-original-border: rgba(220, 76, 62, 0.28);
+
+  --wave-enhanced: #0f9d8f;
+  --wave-enhanced-bg: rgba(15, 157, 143, 0.06);
+  --wave-enhanced-border: rgba(15, 157, 143, 0.28);
+
+  --status-success: #15803d;
+  --status-success-text: #15803d;
+  --status-success-bg: rgba(21, 128, 61, 0.12);
+
+  --status-error: #ba1a1a;
+  --status-error-text: #ba1a1a;
+  --status-error-bg: rgba(186, 26, 26, 0.1);
+
+  --status-warning-text: #b45309;
+  --status-warning-bg: rgba(217, 119, 6, 0.1);
+  --status-warning-border: rgba(217, 119, 6, 0.3);
+
+  --slider-track: #cfd4e2;
+  --toggle-track: #c4cadb;
+  --shadow-popover: 0 8px 24px rgba(17, 19, 27, 0.14);
+}
+
+:root {
+  --font-display: 'Red Hat Display', system-ui, -apple-system, sans-serif;
+  --font-body: 'Radio Canada Big', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Source Code Pro', ui-monospace, SFMono-Regular, monospace;
+
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+
+  --nav-height: 54px;
+  --max-studio-width: 1360px;
+}
