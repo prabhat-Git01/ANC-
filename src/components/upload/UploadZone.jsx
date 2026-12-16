@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
-import { FolderOpen, Upload, Volume2 } from 'lucide-react';
+import { FolderOpen, Mic, Upload, Volume2 } from 'lucide-react';
 import { Button } from '../common/Button';
 import { FileValidation } from './FileValidation';
+import { RecorderPanel } from './RecorderPanel';
 import {
   ACCEPT_ATTRIBUTE,
   SUPPORTED_AUDIO_EXTENSIONS,
@@ -20,6 +21,7 @@ export function UploadZone({
 }) {
   const inputRef = useRef(null);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [isRecorderOpen, setIsRecorderOpen] = useState(false);
 
   const handleFiles = (fileList) => {
     const picked = fileList && fileList.length > 0 ? fileList[0] : null;
@@ -78,7 +80,16 @@ export function UploadZone({
         onChange={(e) => handleFiles(e.target.files)}
       />
 
-      {!compact && (
+      {!compact && isRecorderOpen && (
+        <RecorderPanel
+          onComplete={(recordedFile) => {
+            if (onSelectFile(recordedFile) !== false) setIsRecorderOpen(false);
+          }}
+          onClose={() => setIsRecorderOpen(false)}
+        />
+      )}
+
+      {!compact && !isRecorderOpen && (
         <div
           className={`upload-dropzone ${isDragOver ? 'is-dragover' : ''}`}
           onDrop={handleDrop}
@@ -93,16 +104,22 @@ export function UploadZone({
             <Upload size={20} />
           </div>
 
-          <h2 className="upload-heading">Drag &amp; drop your audio or video here</h2>
+          <h2 className="upload-heading">Drag &amp; drop, browse, or record audio or video</h2>
           <p className="upload-meta">
             Inspect waveforms, preview original media, and configure noise-reduction presets
             locally.
           </p>
 
-          <Button variant="primary" size="lg" onClick={openFilePicker}>
-            <FolderOpen size={16} />
-            Browse Files
-          </Button>
+          <div className="upload-actions">
+            <Button variant="primary" size="lg" onClick={openFilePicker}>
+              <FolderOpen size={16} />
+              Browse Files
+            </Button>
+            <Button variant="secondary" size="lg" onClick={() => setIsRecorderOpen(true)}>
+              <Mic size={16} />
+              Record
+            </Button>
+          </div>
 
           <div className="upload-formats-row mono">
             <span>Audio: {SUPPORTED_AUDIO_EXTENSIONS.map((e) => e.toUpperCase()).join(', ')}</span>

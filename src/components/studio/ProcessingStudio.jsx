@@ -1,20 +1,36 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, Download, FileJson, Info, Pause, Play, Sliders } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeftRight,
+  Download,
+  FileJson,
+  Info,
+  Pause,
+  Play,
+  RefreshCw,
+  Sliders,
+} from 'lucide-react';
 import { Button } from '../common/Button';
-import { Toggle } from '../common/Toggle';
 import { StudioHeader } from './StudioHeader';
 import { MediaPreview } from './MediaPreview';
-import { NoiseReductionControls } from '../controls/NoiseReductionControls';
-import { NoiseGateControls } from '../controls/NoiseGateControls';
+import { AiNoiseControls } from '../controls/AiNoiseControls';
 import { ExportControls } from '../controls/ExportControls';
 import { useAudioPlayback } from '../../hooks/useAudioPlayback';
-import { buildDemoEnhancedPeaks } from '../../services/waveformService';
+import { formatFileSize } from '../../utils/formatFileSize';
 import {
+  checkBackendHealth,
   createProcessingPayload,
+  deleteProcessingJob,
   EXPORT_FORMATS_BY_MEDIA,
-  runDemoProcessingJob,
+  runProcessingJob,
 } from '../../services/processingService';
 
+const DEFAULT_AI = {
+  attenuationLimitDb: 100,
+  postFilter: false,
+};
+
+// The studio is AI-only. The adaptive (MMSE-LSA) engine is kept solely as an automatic
+// fallback for machines where the DeepFilterNet binary is not installed.
 const DEFAULT_ADAPTIVE = {
   suppressionIntensity: 68,
   voicePreservation: 78,
@@ -27,8 +43,22 @@ const DEFAULT_GATE = {
   releaseMs: 180,
 };
 
+const MODE_PANELS = {
+  ai: {
+    title: 'AI Noise Removal',
+    tag: 'AUTOMATIC',
+    help: 'Detects and removes background noise, hum, hiss and wind automatically. Lower Max Noise Reduction only if the voice sounds too dry.',
+  },
+  adaptive: {
+    title: 'Noise Removal',
+    tag: 'STANDARD ENGINE',
+    help: 'The AI engine is not installed, so standard noise reduction is used instead. Run backend/scripts/install_deepfilter.sh and restart the backend for AI noise removal.',
+  },
+};
+
+// Voice Isolation defaults off: measured to slightly reduce quality on top of AI Noise Removal.
 const DEFAULT_QUICK_OPTIONS = {
-  voiceIsolation: true,
+  voiceIsolation: false,
   deReverb: false,
   windRemoval: false,
 };
@@ -42,10 +72,8 @@ export function ProcessingStudio({
   onReplaceFile,
   onRemoveFile,
 }) {
-  const [mode, setMode] = useState('adaptive');
-  const [adaptiveSettings, setAdaptiveSettings] = useState(DEFAULT_ADAPTIVE);
-  const [gateSettings, setGateSettings] = useState(DEFAULT_GATE);
-  const [quickOptions, setQuickOptions] = useState(DEFAULT_QUICK_OPTIONS);
+  const [mode, setMode] = useState('ai');
+  const [aiSettings, setAiSettings] = useState(DEFAULT_AI);
   const [outputFormat, setOutputFormat] = useState(
     mediaKind === 'video'
       ? EXPORT_FORMATS_BY_MEDIA.video[0].id
@@ -57,10 +85,39 @@ export function ProcessingStudio({
   const [progressLabel, setProgressLabel] = useState('');
   const [processingResult, setProcessingResult] = useState(null);
   const [activeVersion, setActiveVersion] = useState('original');
-  const [downloadNotice, setDownloadNotice] = useState(null);
+  const [processedKey, setProcessedKey] = useState(null);
+  const [backend, setBackend] = useState({ state: 'checking', ffmpeg: false, deepfilter: true });
 
   const abortControllerRef = useRef(null);
-  const playback = useAudioPlayback(objectUrl, metadata.duration);
+  const lastJobIdRef = useRef(null);
+
+  const enhancedSrc = status === 'completed' ? (processingResult?.previewUrl ?? null) : null;
+  const activeSrc = activeVersion === 'enhanced' && enhancedSrc ? enhancedSrc : objectUrl;
+  const playback = useAudioPlayback(activeSrc, metadata.duration, objectUrl);
+
+  const refreshBackendStatus = useCallback(async (signal) => {
+    setBackend((prev) => ({ ...prev, state: 'checking' }));
+    try {
+      const health = await checkBackendHealth(signal);
+      setBackend({
+        state: health.online ? 'online' : 'offline',
+        ffmpeg: health.ffmpeg,
+        deepfilter: health.deepfilter,
+      });
+      // Fall back to the DSP engine when the DeepFilterNet binary is not installed.
+      if (health.online && !health.deepfilter) {
+        setMode((current) => (current === 'ai' ? 'adaptive' : current));
+      }
+    } catch {
+      // aborted on unmount
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    refreshBackendStatus(controller.signal);
+    return () => controller.abort();
+  }, [refreshBackendStatus]);
 
   // Reset processing state when file or media kind changes
   useEffect(() => {
@@ -70,7 +127,9 @@ export function ProcessingStudio({
     setProgressLabel('');
     setProcessingResult(null);
     setActiveVersion('original');
-    setDownloadNotice(null);
+    setProcessedKey(null);
+    deleteProcessingJob(lastJobIdRef.current);
+    lastJobIdRef.current = null;
     setOutputFormat(
       mediaKind === 'video'
         ? EXPORT_FORMATS_BY_MEDIA.video[0].id
@@ -81,18 +140,12 @@ export function ProcessingStudio({
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
+      deleteProcessingJob(lastJobIdRef.current);
     };
   }, []);
 
-  const enhancedPeaks = useMemo(() => {
-    if (status !== 'completed' || !metadata.peaks) return null;
-    return buildDemoEnhancedPeaks(metadata.peaks, {
-      mode,
-      adaptiveSettings,
-      gateSettings,
-      quickOptions,
-    });
-  }, [status, metadata.peaks, mode, adaptiveSettings, gateSettings, quickOptions]);
+  const enhancedPeaks = status === 'completed' ? (processingResult?.enhancedPeaks ?? null) : null;
+  const originalPeaks = metadata.peaks ?? processingResult?.originalPeaks ?? null;
 
   const currentPayload = useMemo(
     () =>
@@ -100,26 +153,32 @@ export function ProcessingStudio({
         file,
         mediaKind,
         mode,
-        adaptiveSettings,
-        gateSettings,
-        quickOptions,
+        aiSettings,
+        adaptiveSettings: DEFAULT_ADAPTIVE,
+        gateSettings: DEFAULT_GATE,
+        quickOptions: DEFAULT_QUICK_OPTIONS,
         outputFormat,
       }),
-    [file, mediaKind, mode, adaptiveSettings, gateSettings, quickOptions, outputFormat]
+    [file, mediaKind, mode, aiSettings, outputFormat]
   );
+
+  const settingsKey = JSON.stringify([currentPayload.processing, currentPayload.output]);
+  const settingsChanged = status === 'completed' && processedKey !== settingsKey;
 
   const handleStartProcessing = async () => {
     abortControllerRef.current?.abort();
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
+    const runKey = settingsKey;
     setStatus('processing');
-    setProgress(5);
-    setProgressLabel('Initializing demo processing adapter...');
-    setDownloadNotice(null);
+    setProgress(1);
+    setProgressLabel('Connecting to the noise-reduction engine...');
+    setActiveVersion('original');
 
     try {
-      const result = await runDemoProcessingJob({
+      const result = await runProcessingJob({
+        file,
         payload: currentPayload,
         signal: controller.signal,
         onProgress: (pct, label) => {
@@ -127,14 +186,26 @@ export function ProcessingStudio({
           setProgressLabel(label);
         },
       });
+      deleteProcessingJob(lastJobIdRef.current);
+      lastJobIdRef.current = result.jobId;
       setProcessingResult(result);
+      setProcessedKey(runKey);
+      setBackend((prev) => ({ ...prev, state: 'online' }));
       setStatus('completed');
       setActiveVersion('enhanced');
     } catch (err) {
       if (err?.name === 'AbortError') return;
       setStatus('failed');
-      setProgressLabel(err?.message || 'Processing simulation failed.');
+      setProgressLabel(err?.message || 'Processing failed.');
+      refreshBackendStatus();
     }
+  };
+
+  const handleCancelProcessing = () => {
+    abortControllerRef.current?.abort();
+    setStatus(processingResult ? 'completed' : 'ready');
+    setProgress(0);
+    setProgressLabel('');
   };
 
   const handleCompareToggle = () => {
@@ -143,9 +214,13 @@ export function ProcessingStudio({
   };
 
   const handleDownloadClick = () => {
-    setDownloadNotice(
-      'Clean media export is unavailable in Frontend Demo Mode. Connect a backend audio-processing service (e.g. RNNoise, Demucs, or DeepFilterNet + FFmpeg) to render and download cleaned audio or video.'
-    );
+    if (!processingResult?.downloadUrl) return;
+    const link = document.createElement('a');
+    link.href = processingResult.downloadUrl;
+    link.download = processingResult.downloadFilename || '';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   const handleExportJobConfig = () => {
@@ -163,6 +238,25 @@ export function ProcessingStudio({
   };
 
   const isProcessing = status === 'processing';
+  const enhancedPlaying = activeVersion === 'enhanced' && Boolean(enhancedSrc);
+  const canPlay = (enhancedPlaying || metadata.playable) && !playback.playbackError;
+  const engineLabel =
+    backend.state === 'online'
+      ? backend.ffmpeg
+        ? 'ENGINE ONLINE'
+        : 'FFMPEG MISSING'
+      : backend.state === 'offline'
+        ? 'ENGINE OFFLINE'
+        : 'CHECKING ENGINE';
+  const modePanel = MODE_PANELS[mode];
+  const engineMessage =
+    backend.state === 'online'
+      ? backend.ffmpeg
+        ? 'Noise reduction runs on the local SoundClear engine. Files are processed on this machine and deleted after 2 hours.'
+        : 'The backend is running but FFmpeg was not found on its PATH. Install FFmpeg and restart the backend.'
+      : backend.state === 'offline'
+        ? 'Backend not reachable. Start it with: npm run backend'
+        : 'Connecting to the noise-reduction engine...';
 
   return (
     <section className="studio-panel" aria-label="Noise reduction processing studio">
@@ -179,36 +273,42 @@ export function ProcessingStudio({
         onRemoveFile={onRemoveFile}
       />
 
-      <div className="demo-notice-strip" role="note">
+      <div
+        className={`demo-notice-strip ${backend.state === 'online' && backend.ffmpeg ? 'is-online' : ''}`}
+        role="status"
+      >
         <div className="demo-notice-left">
-          <span className="demo-badge">DEMO MODE</span>
-          <span>
-            Frontend-only workspace: file inspection, waveforms, and original playback are real.
-            Noise removal requires a backend DSP engine.
-          </span>
+          <span className="demo-badge">{engineLabel}</span>
+          <span>{engineMessage}</span>
         </div>
-        <span
-          className="mono"
-          style={{
-            fontSize: '0.72rem',
-            color: 'var(--text-secondary)',
-            whiteSpace: 'nowrap',
-            flexShrink: 0,
-          }}
-        >
-          Adapter: processingService.js
-        </span>
+        {backend.state === 'offline' ? (
+          <Button variant="ghost" size="sm" onClick={() => refreshBackendStatus()}>
+            <RefreshCw size={12} />
+            Retry
+          </Button>
+        ) : (
+          <span
+            className="mono"
+            style={{
+              fontSize: '0.72rem',
+              color: 'var(--text-secondary)',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+            }}
+          >
+            {backend.deepfilter ? 'AI noise removal engine' : 'Standard noise reduction engine'}
+          </span>
+        )}
       </div>
 
       <div className="studio-grid">
         <MediaPreview
           mediaKind={mediaKind}
-          objectUrl={objectUrl}
+          mediaSrc={activeSrc}
           metadata={metadata}
+          originalPeaks={originalPeaks}
+          canPlay={canPlay}
           playback={playback}
-          mode={mode}
-          onModeChange={setMode}
-          isProcessing={isProcessing}
           activeVersion={activeVersion}
           onChangeVersion={setActiveVersion}
           enhancedPeaks={enhancedPeaks}
@@ -224,59 +324,21 @@ export function ProcessingStudio({
                 justifyContent: 'space-between',
               }}
             >
-              <span className="control-group-title">
-                {mode === 'adaptive' ? 'Adaptive Noise Reduction' : 'Noise Gate Parameters'}
-              </span>
+              <span className="control-group-title">{modePanel.title}</span>
               <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                {mode === 'adaptive' ? 'ADAPTIVE' : 'GATE'}
+                {modePanel.tag}
               </span>
             </div>
 
-            {mode === 'adaptive' ? (
-              <NoiseReductionControls
-                settings={adaptiveSettings}
-                onChange={setAdaptiveSettings}
-                disabled={isProcessing}
-              />
-            ) : (
-              <NoiseGateControls
-                settings={gateSettings}
-                onChange={setGateSettings}
+            {mode === 'ai' && (
+              <AiNoiseControls
+                settings={aiSettings}
+                onChange={setAiSettings}
                 disabled={isProcessing}
               />
             )}
 
-            <p style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
-              Controls update studio configuration state and demo preview parameters.
-            </p>
-          </div>
-
-          <div className="control-group">
-            <div className="control-group-title">Quick Processing Options</div>
-
-            <Toggle
-              label="Voice Isolation"
-              checked={quickOptions.voiceIsolation}
-              disabled={isProcessing}
-              tooltip="Prioritizes human vocal frequencies (85 Hz – 8 kHz) over stationary room noise."
-              onChange={(val) => setQuickOptions((prev) => ({ ...prev, voiceIsolation: val }))}
-            />
-
-            <Toggle
-              label="De-Reverb"
-              checked={quickOptions.deReverb}
-              disabled={isProcessing}
-              tooltip="Reduces room echo and early reflections in untreated recording spaces."
-              onChange={(val) => setQuickOptions((prev) => ({ ...prev, deReverb: val }))}
-            />
-
-            <Toggle
-              label="Wind Removal"
-              checked={quickOptions.windRemoval}
-              disabled={isProcessing}
-              tooltip="Applies steep high-pass attenuation to curb low-frequency microphone wind rumble."
-              onChange={(val) => setQuickOptions((prev) => ({ ...prev, windRemoval: val }))}
-            />
+            <p style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>{modePanel.help}</p>
           </div>
 
           <ExportControls
@@ -288,7 +350,10 @@ export function ProcessingStudio({
 
           <div className="control-group" style={{ gap: '8px' }}>
             {isProcessing && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div
+                style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}
+                aria-live="polite"
+              >
                 <div
                   style={{
                     display: 'flex',
@@ -312,36 +377,46 @@ export function ProcessingStudio({
               </div>
             )}
 
+            {status === 'failed' && progressLabel && (
+              <div
+                className="alert-banner alert-warning"
+                style={{ marginTop: 0, fontSize: '0.76rem' }}
+                role="alert"
+              >
+                {progressLabel}
+              </div>
+            )}
+
             {status === 'completed' && processingResult?.notice && (
               <div
                 className="alert-banner alert-info"
                 style={{ marginTop: 0, fontSize: '0.76rem' }}
               >
                 <Info size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
-                <span>{processingResult.notice}</span>
+                <span>
+                  {settingsChanged
+                    ? 'Settings changed since the last run. Re-run processing to hear them.'
+                    : processingResult.notice}
+                </span>
               </div>
             )}
 
-            <Button
-              variant="primary"
-              size="lg"
-              fullWidth
-              disabled={isProcessing}
-              onClick={handleStartProcessing}
-            >
-              <Sliders size={15} />
-              {isProcessing
-                ? 'Simulating Demo...'
-                : status === 'completed'
-                  ? 'Re-run Demo Processing'
-                  : 'Start Processing'}
-            </Button>
+            {isProcessing ? (
+              <Button variant="secondary" size="lg" fullWidth onClick={handleCancelProcessing}>
+                Cancel Processing
+              </Button>
+            ) : (
+              <Button variant="primary" size="lg" fullWidth onClick={handleStartProcessing}>
+                <Sliders size={15} />
+                {status === 'completed' ? 'Re-run Processing' : 'Start Processing'}
+              </Button>
+            )}
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
               <Button
                 variant="secondary"
                 size="md"
-                disabled={!metadata.playable || Boolean(playback.playbackError)}
+                disabled={!canPlay}
                 onClick={playback.togglePlay}
               >
                 {playback.isPlaying ? <Pause size={14} /> : <Play size={14} />}
@@ -363,26 +438,19 @@ export function ProcessingStudio({
               variant="secondary"
               size="md"
               fullWidth
-              disabled={status !== 'completed'}
+              disabled={status !== 'completed' || !processingResult?.downloadUrl}
               onClick={handleDownloadClick}
               title={
                 status === 'completed'
-                  ? 'Requires a connected backend DSP engine to export cleaned media'
+                  ? processingResult?.downloadFilename
                   : 'Run Start Processing first'
               }
             >
               <Download size={14} />
-              Download Clean File (Backend Required)
+              {status === 'completed' && processingResult
+                ? `Download Clean ${processingResult.outputFormat.toUpperCase()} (${formatFileSize(processingResult.outputSizeBytes)})`
+                : 'Download Clean File'}
             </Button>
-
-            {downloadNotice && (
-              <div
-                className="alert-banner alert-warning"
-                style={{ marginTop: 0, fontSize: '0.75rem' }}
-              >
-                {downloadNotice}
-              </div>
-            )}
 
             <Button variant="ghost" size="sm" fullWidth onClick={handleExportJobConfig}>
               <FileJson size={13} />

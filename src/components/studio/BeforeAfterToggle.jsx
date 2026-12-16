@@ -18,19 +18,19 @@ export function BeforeAfterToggle({ activeVersion, enhancedAvailable, onChange }
           disabled={!enhancedAvailable}
           title={
             enhancedAvailable
-              ? 'Preview simulated enhanced state'
+              ? 'Play the noise-reduced version'
               : 'Run Start Processing first to unlock comparison'
           }
           onClick={() => onChange('enhanced')}
         >
-          Enhanced (Demo)
+          Enhanced
         </button>
       </div>
 
       <span
         className={`active-track-pill ${activeVersion === 'enhanced' ? 'enhanced' : 'original'}`}
       >
-        {activeVersion === 'enhanced' ? 'ACTIVE: ENHANCED DEMO' : 'ACTIVE: ORIGINAL'}
+        {activeVersion === 'enhanced' ? 'ACTIVE: ENHANCED' : 'ACTIVE: ORIGINAL'}
       </span>
     </div>
   );

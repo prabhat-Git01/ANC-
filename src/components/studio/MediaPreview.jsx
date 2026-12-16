@@ -1,17 +1,14 @@
-import { NoiseModeSelector } from '../controls/NoiseModeSelector';
 import { Waveform } from './Waveform';
 import { AudioPlayer } from './AudioPlayer';
 import { VideoPlayer } from './VideoPlayer';
-import { formatDuration } from '../../utils/formatDuration';
 
 export function MediaPreview({
   mediaKind,
-  objectUrl,
+  mediaSrc,
   metadata,
+  originalPeaks,
+  canPlay,
   playback,
-  mode,
-  onModeChange,
-  isProcessing,
   activeVersion,
   onChangeVersion,
   enhancedPeaks,
@@ -33,7 +30,7 @@ export function MediaPreview({
     toggleMute,
   } = playback;
 
-  const effectivePlayable = metadata.playable && !playbackError;
+  const effectivePlayable = canPlay;
   const originalMetaText = metadata.audioStats
     ? `${(metadata.audioStats.sampleRate / 1000).toFixed(1)} kHz · ${metadata.audioStats.channels} ch · Peak ${metadata.audioStats.peakDbfs}`
     : metadata.isAnalyzing
@@ -42,30 +39,22 @@ export function MediaPreview({
 
   const enhancedAvailable = processingStatus === 'completed';
   const enhancedMetaText = enhancedAvailable
-    ? 'Simulated profile preview · Original source audio remains unmodified'
+    ? 'Noise-reduced output · Click to seek, use Compare to A/B'
     : 'Awaiting processing';
 
   const enhancedEmptyMessage =
     processingStatus === 'processing'
-      ? 'Generating demo preview waveform...'
-      : metadata.peaks
-        ? 'Configure noise controls on the right and click Start Processing to generate a demo preview.'
-        : 'Enhanced waveform preview requires decodable audio peaks or a connected backend engine.';
+      ? 'Removing noise...'
+      : processingStatus === 'failed'
+        ? 'Processing failed. See the message on the right.'
+        : 'Adjust the controls on the right and click Start Processing to clean this recording.';
 
   return (
     <div className="studio-workspace">
-      <div className="workspace-toolbar">
-        <NoiseModeSelector mode={mode} onChange={onModeChange} disabled={isProcessing} />
-
-        <span className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-          {formatDuration(currentTime, true)} / {formatDuration(duration, true)}
-        </span>
-      </div>
-
       {mediaKind === 'video' ? (
         <VideoPlayer
           mediaRef={mediaRef}
-          objectUrl={objectUrl}
+          src={mediaSrc}
           bindMediaEvents={bindMediaEvents}
           isPlaying={isPlaying}
           duration={duration}
@@ -76,10 +65,11 @@ export function MediaPreview({
           onTogglePlay={togglePlay}
         />
       ) : (
-        <audio ref={mediaRef} src={objectUrl} preload="metadata" {...bindMediaEvents()} />
+        <audio ref={mediaRef} src={mediaSrc} preload="metadata" {...bindMediaEvents()} />
       )}
 
-      {(metadata.metadataError || playbackError) && (
+      {(playbackError ||
+        (metadata.metadataError && !(activeVersion === 'enhanced' && enhancedAvailable))) && (
         <div className="alert-banner alert-warning" style={{ marginTop: 0 }} role="status">
           {playbackError || metadata.metadataError}
         </div>
@@ -88,13 +78,15 @@ export function MediaPreview({
       <Waveform
         title="ORIGINAL AUDIO"
         variant="original"
-        peaks={metadata.peaks}
+        peaks={originalPeaks}
         duration={duration}
         currentTime={currentTime}
         isActiveTrack={activeVersion === 'original'}
         isPlaying={isPlaying}
         metaText={originalMetaText}
-        badgeText={metadata.waveformDecoded ? 'DECODED PCM' : null}
+        badgeText={
+          metadata.waveformDecoded ? 'DECODED PCM' : originalPeaks ? 'FFMPEG DECODED' : null
+        }
         emptyMessage={
           metadata.isAnalyzing
             ? 'Decoding audio waveform...'
@@ -112,20 +104,10 @@ export function MediaPreview({
         isActiveTrack={activeVersion === 'enhanced'}
         isPlaying={isPlaying}
         metaText={enhancedMetaText}
-        badgeText={enhancedPeaks ? 'DEMO SIMULATION' : null}
+        badgeText={enhancedPeaks ? 'PROCESSED' : null}
         emptyMessage={enhancedEmptyMessage}
         onSeek={seekTo}
       />
-
-      {activeVersion === 'enhanced' && enhancedAvailable && (
-        <div className="alert-banner alert-info" style={{ marginTop: 0 }} role="status">
-          <span>
-            <strong>Demo A/B Notice:</strong> Browser playback uses the original media stream
-            because real-time noise cancellation requires a backend DSP engine. The teal waveform
-            above illustrates the simulated attenuation envelope.
-          </span>
-        </div>
-      )}
 
       <AudioPlayer
         isPlaying={isPlaying}

@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Navbar } from './components/layout/Navbar';
 import { Footer } from './components/layout/Footer';
-import { AuthNoticeModal } from './components/layout/AuthNoticeModal';
 import { UploadZone } from './components/upload/UploadZone';
 import { ProcessingStudio } from './components/studio/ProcessingStudio';
 import { useMediaUpload } from './hooks/useMediaUpload';
 import { useMediaMetadata } from './hooks/useMediaMetadata';
 import { ACCEPT_ATTRIBUTE } from './utils/fileValidation';
+import { ApiReference } from './components/layout/ApiReference';
+import { PricingSection } from './components/layout/PricingSection';
 
 export default function App() {
   const [theme, setTheme] = useState('dark');
-  const [authModalMode, setAuthModalMode] = useState(null);
   const replaceInputRef = useRef(null);
 
   const {
@@ -46,11 +46,7 @@ export default function App() {
 
   return (
     <div className="app-shell" id="top">
-      <Navbar
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
-        onOpenAuthNotice={(mode) => setAuthModalMode(mode)}
-      />
+      <Navbar theme={theme} onToggleTheme={handleToggleTheme} />
 
       <main className="app-main">
         <section className="hero-section">
@@ -112,17 +108,17 @@ export default function App() {
                 </p>
               </div>
               <div className="info-item">
-                <h3 className="info-item-title">Dual Processing Methods</h3>
+                <h3 className="info-item-title">Automatic AI Noise Removal</h3>
                 <p className="info-item-desc">
-                  Switch between Adaptive Noise Reduction (suppression, preservation, smoothing) and
-                  Noise Gate (dB threshold, attack, release) with dedicated parameter controls.
+                  A speech-trained neural network finds and removes background noise, hum, hiss and
+                  wind from speech on its own, with no settings to tune.
                 </p>
               </div>
               <div className="info-item">
                 <h3 className="info-item-title">Synchronized A/B Workspace</h3>
                 <p className="info-item-desc">
-                  Compare Original and Demo Enhanced waveforms on a unified timeline with instant
-                  scrubbing and synchronized video preview framing.
+                  Compare Original and Enhanced audio on a unified timeline: switching keeps the
+                  playhead, so you hear exactly what the noise reduction removed.
                 </p>
               </div>
             </div>
@@ -143,21 +139,23 @@ export default function App() {
                 </p>
               </div>
               <div className="info-item">
-                <h3 className="info-item-title">2. Configure Suppression</h3>
+                <h3 className="info-item-title">2. Pick an Output Format</h3>
                 <p className="info-item-desc">
-                  Choose Adaptive Noise Reduction or Noise Gate, adjust sliders, toggle Voice
-                  Isolation / De-Reverb / Wind Removal, and pick an output container.
+                  Choose the output container and click Start Processing. The AI removes the noise
+                  automatically; the one slider is only there if the voice sounds too dry.
                 </p>
               </div>
               <div className="info-item">
-                <h3 className="info-item-title">3. Preview &amp; Export Config</h3>
+                <h3 className="info-item-title">3. Clean, Compare &amp; Download</h3>
                 <p className="info-item-desc">
-                  Run the demo processing adapter to preview simulated attenuation envelopes or
-                  export the structured JSON job configuration for a backend DSP pipeline.
+                  The local engine removes the noise, then you A/B the result against the original
+                  and download the cleaned audio or video in your chosen format.
                 </p>
               </div>
             </div>
           </article>
+
+          <PricingSection />
 
           <div
             style={{
@@ -166,20 +164,19 @@ export default function App() {
               gap: '16px',
             }}
           >
-            <article id="pricing" className="info-panel">
+            <article id="local" className="info-panel">
               <div className="info-panel-header">
-                <h2 className="info-panel-title">Workspace Mode</h2>
+                <h2 className="info-panel-title">Local Engine</h2>
               </div>
               <p
                 style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginBottom: '8px' }}
               >
-                SoundClear is currently running in <strong>Frontend Demo Mode</strong>. Local
-                waveform inspection, media playback, and UI controls are free to test in your
-                browser with no account required.
+                SoundClear runs on a <strong>local processing engine</strong>: your files are
+                uploaded only to the backend on this machine and are deleted after 2 hours.
               </p>
               <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                Server-side denoising and transcoded media downloads depend on connecting a backend
-                DSP worker.
+                Start the engine with <code>npm run backend</code> alongside{' '}
+                <code>npm run dev</code>.
               </p>
             </article>
 
@@ -191,38 +188,17 @@ export default function App() {
                 style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginBottom: '8px' }}
               >
                 WAV, MP3, OGG, MP4 (H.264/AAC), and WEBM decode natively in most modern browsers.
-                Containers such as MKV or specialized MOV codecs may show limited browser preview
-                and require server-side FFmpeg decoding for full waveform extraction.
+                Containers such as MKV or specialized MOV codecs may not preview in the browser; the
+                engine decodes them with FFmpeg and the cleaned MP4 preview plays normally.
               </p>
             </article>
           </div>
 
-          <article id="api" className="info-panel">
-            <div className="info-panel-header">
-              <h2 className="info-panel-title">Backend Adapter Payload Contract</h2>
-              <span className="mono" style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                src/services/processingService.js
-              </span>
-            </div>
-            <pre className="code-block">
-              {`{
-  "engineMode": "demo-frontend-adapter",
-  "input": { "filename": "interview.mp4", "sizeBytes": 18432000, "mediaKind": "video" },
-  "processing": {
-    "method": "adaptive",
-    "parameters": { "suppressionIntensity": 68, "voicePreservation": 78, "spectralSmoothing": 45 },
-    "enhancements": { "voiceIsolation": true, "deReverb": false, "windRemoval": false }
-  },
-  "output": { "format": "mp4" }
-}`}
-            </pre>
-          </article>
+          <ApiReference />
         </section>
       </main>
 
       <Footer />
-
-      <AuthNoticeModal mode={authModalMode} onClose={() => setAuthModalMode(null)} />
     </div>
   );
 }

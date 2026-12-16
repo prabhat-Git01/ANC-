@@ -1,10 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 /**
  * Synchronized audio/video playback state controller.
+ *
+ * `src` is the stream currently loaded in the media element. `resetKey` identifies the
+ * uploaded file: playback resets when it changes, while swapping `src` alone (Original vs
+ * Enhanced) keeps the playhead position and play state.
  */
-export function useAudioPlayback(objectUrl, fallbackDuration = null) {
+export function useAudioPlayback(src, fallbackDuration = null, resetKey = src) {
   const mediaRef = useRef(null);
+  const positionRef = useRef({ time: 0, playing: false });
+  const restoreRef = useRef(null);
+  const previousRef = useRef({ src, resetKey });
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -17,7 +24,17 @@ export function useAudioPlayback(objectUrl, fallbackDuration = null) {
     setCurrentTime(0);
     setDuration(fallbackDuration || 0);
     setPlaybackError(null);
-  }, [objectUrl, fallbackDuration]);
+    positionRef.current = { time: 0, playing: false };
+  }, [resetKey, fallbackDuration]);
+
+  // Runs after the element's src attribute changed but before its queued media events,
+  // so positionRef still holds the position in the previous stream.
+  useLayoutEffect(() => {
+    const previous = previousRef.current;
+    const swappedStream = previous.src !== src && previous.resetKey === resetKey;
+    restoreRef.current = swappedStream ? { ...positionRef.current } : null;
+    previousRef.current = { src, resetKey };
+  }, [src, resetKey]);
 
   useEffect(() => {
     const el = mediaRef.current;
@@ -25,30 +42,52 @@ export function useAudioPlayback(objectUrl, fallbackDuration = null) {
 
     el.volume = isMuted ? 0 : volume;
     el.muted = isMuted;
-  }, [volume, isMuted, objectUrl]);
+  }, [volume, isMuted, src]);
 
   const bindMediaEvents = useCallback(
     () => ({
       onLoadedMetadata: (e) => {
-        const d = e.currentTarget.duration;
+        const el = e.currentTarget;
+        const d = el.duration;
         if (Number.isFinite(d) && d > 0) {
           setDuration(d);
         }
         setPlaybackError(null);
+
+        const restore = restoreRef.current;
+        restoreRef.current = null;
+        if (restore) {
+          const maxTime = Number.isFinite(d) ? d : restore.time;
+          el.currentTime = Math.min(restore.time, maxTime);
+          setCurrentTime(el.currentTime);
+          positionRef.current = { time: el.currentTime, playing: restore.playing };
+          if (restore.playing) {
+            el.play().catch(() => setIsPlaying(false));
+          }
+        }
       },
       onTimeUpdate: (e) => {
-        setCurrentTime(e.currentTarget.currentTime || 0);
+        if (restoreRef.current) return; // stream is being swapped; keep the old position
+        const time = e.currentTarget.currentTime || 0;
+        positionRef.current.time = time;
+        setCurrentTime(time);
       },
       onEnded: () => {
+        positionRef.current.playing = false;
         setIsPlaying(false);
       },
       onPause: () => {
+        if (restoreRef.current) return;
+        positionRef.current.playing = false;
         setIsPlaying(false);
       },
       onPlay: () => {
+        positionRef.current.playing = true;
         setIsPlaying(true);
       },
       onError: () => {
+        restoreRef.current = null;
+        positionRef.current.playing = false;
         setIsPlaying(false);
         setPlaybackError('Media playback failed in this browser for the selected file.');
       },
@@ -92,6 +131,7 @@ export function useAudioPlayback(objectUrl, fallbackDuration = null) {
       if (el) {
         el.currentTime = clamped;
       }
+      positionRef.current.time = clamped;
       setCurrentTime(clamped);
     },
     [duration]

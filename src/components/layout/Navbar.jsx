@@ -10,7 +10,7 @@ const NAV_LINKS = [
   { href: '#docs', label: 'Docs' },
 ];
 
-export function Navbar({ theme, onToggleTheme, onOpenAuthNotice }) {
+export function Navbar({ theme, onToggleTheme }) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
@@ -37,6 +37,10 @@ export function Navbar({ theme, onToggleTheme, onOpenAuthNotice }) {
         </nav>
 
         <div className="navbar-actions">
+          <span className="navbar-local-badge" title="Runs on this machine. Free, no account needed.">
+            Local · Free
+          </span>
+
           <Button
             variant="secondary"
             size="sm"
@@ -47,15 +51,6 @@ export function Navbar({ theme, onToggleTheme, onOpenAuthNotice }) {
           >
             {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
           </Button>
-
-          <div className="navbar-desktop-auth">
-            <Button variant="ghost" size="sm" onClick={() => onOpenAuthNotice('login')}>
-              Login
-            </Button>
-            <Button variant="primary" size="sm" onClick={() => onOpenAuthNotice('signup')}>
-              Sign Up Free
-            </Button>
-          </div>
 
           <button
             type="button"
@@ -80,30 +75,6 @@ export function Navbar({ theme, onToggleTheme, onOpenAuthNotice }) {
             {item.label}
           </a>
         ))}
-        <div style={{ display: 'flex', gap: '8px', paddingTop: '8px' }}>
-          <Button
-            variant="secondary"
-            size="sm"
-            fullWidth
-            onClick={() => {
-              setMobileOpen(false);
-              onOpenAuthNotice('login');
-            }}
-          >
-            Login
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            fullWidth
-            onClick={() => {
-              setMobileOpen(false);
-              onOpenAuthNotice('signup');
-            }}
-          >
-            Sign Up Free
-          </Button>
-        </div>
       </div>
     </header>
   );

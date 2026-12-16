@@ -2,10 +2,12 @@
   "name": "soundclear-studio",
   "private": true,
   "version": "0.1.0",
-  "description": "SoundClear — Audio & Video Noise Reduction Studio (Frontend)",
+  "description": "SoundClear \u2014 Audio & Video Noise Reduction Studio",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "backend": "cd backend && uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir app",
+    "setup:backend": "cd backend && uv sync && ./scripts/install_deepfilter.sh",
     "build": "vite build",
     "lint": "eslint .",
     "format": "prettier --write \"src/**/*.{js,jsx,css}\" index.html",

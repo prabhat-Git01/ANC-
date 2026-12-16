@@ -10,6 +10,7 @@ export function Slider({
   unit = '',
   tooltip,
   disabled = false,
+  formatValue,
   onChange,
 }) {
   const inputId = useId();
@@ -21,10 +22,7 @@ export function Slider({
           <span>{label}</span>
           {tooltip && <Tooltip text={tooltip} label={`${label} info`} />}
         </label>
-        <span className="slider-value">
-          {value}
-          {unit}
-        </span>
+        <span className="slider-value">{formatValue ? formatValue(value) : `${value}${unit}`}</span>
       </div>
       <input
         id={inputId}

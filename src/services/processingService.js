@@ -1,9 +1,16 @@
 /**
  * Processing adapter layer.
- * Currently executes an honest frontend-only demo simulation.
- * Replace `runProcessingJob` implementation with fetch/SSE/WebSocket calls
- * to connect a real backend audio-processing engine without modifying UI components.
+ * Uploads media to the SoundClear backend (backend/app/main.py), polls the job,
+ * and returns URLs for the cleaned preview and download.
  */
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const POLL_INTERVAL_MS = 400;
+const UPLOAD_SHARE = 25; // percent of the progress bar used by the upload
+
+export function apiUrl(path) {
+  return `${API_BASE}${path}`;
+}
 
 export const EXPORT_FORMATS_BY_MEDIA = {
   audio: [
@@ -18,6 +25,12 @@ export const EXPORT_FORMATS_BY_MEDIA = {
 };
 
 export const PROCESSING_MODES = {
+  ai: {
+    id: 'ai',
+    label: 'AI Noise Removal',
+    shortDesc:
+      'Neural network trained on speech. Removes steady and sudden noise (wind, clicks, traffic) while keeping the voice natural.',
+  },
   adaptive: {
     id: 'adaptive',
     label: 'Adaptive Noise Reduction',
@@ -36,13 +49,20 @@ export function createProcessingPayload({
   file,
   mediaKind,
   mode,
+  aiSettings,
   adaptiveSettings,
   gateSettings,
   quickOptions,
   outputFormat,
 }) {
+  const parametersByMode = {
+    ai: aiSettings,
+    adaptive: adaptiveSettings,
+    gate: gateSettings,
+  };
+
   return {
-    engineMode: 'demo-frontend-adapter',
+    engineMode: 'soundclear-backend',
     input: {
       filename: file?.name ?? null,
       sizeBytes: file?.size ?? 0,
@@ -51,7 +71,7 @@ export function createProcessingPayload({
     },
     processing: {
       method: mode,
-      parameters: mode === 'adaptive' ? { ...adaptiveSettings } : { ...gateSettings },
+      parameters: { ...parametersByMode[mode] },
       enhancements: { ...quickOptions },
     },
     output: {
@@ -61,58 +81,154 @@ export function createProcessingPayload({
   };
 }
 
-const DEMO_STAGES = [
-  { progress: 22, label: 'Inspecting media metadata & track layout (Demo)...' },
-  { progress: 50, label: 'Modeling selected noise profile parameters (Demo)...' },
-  { progress: 80, label: 'Generating simulated preview waveform (Demo)...' },
-  { progress: 100, label: 'Demo preview ready — no backend DSP engine connected.' },
-];
+function abortError() {
+  return new DOMException('Processing cancelled', 'AbortError');
+}
+
+async function readError(response, fallback) {
+  try {
+    const body = await response.json();
+    return body?.detail || body?.error || fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 /**
- * Simulates processing stages in frontend demo mode.
+ * Checks whether the backend engine is reachable.
+ * Resolves to { online, ffmpeg, deepfilter, maxUploadBytes }.
  */
-export function runDemoProcessingJob({ payload, onProgress, signal }) {
+export async function checkBackendHealth(signal) {
+  try {
+    const response = await fetch(apiUrl('/api/health'), { signal, cache: 'no-store' });
+    if (!response.ok) return { online: false, ffmpeg: false, deepfilter: false };
+    const body = await response.json();
+    return {
+      online: true,
+      ffmpeg: Boolean(body.ffmpeg),
+      deepfilter: Boolean(body.deepfilter),
+      maxUploadBytes: body.maxUploadBytes,
+    };
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    return { online: false, ffmpeg: false, deepfilter: false };
+  }
+}
+
+/** Deletes a finished job and its files on the backend. Errors are ignored. */
+export function deleteProcessingJob(jobId) {
+  if (!jobId) return;
+  fetch(apiUrl(`/api/jobs/${jobId}`), { method: 'DELETE' }).catch(() => {});
+}
+
+function uploadMedia({ file, payload, onProgress, signal }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
-      reject(new DOMException('Processing cancelled', 'AbortError'));
+      reject(abortError());
       return;
     }
 
-    let stepIndex = 0;
-    const timers = [];
+    const xhr = new XMLHttpRequest();
+    const form = new FormData();
+    form.append('file', file, file.name);
+    form.append('config', JSON.stringify(payload));
 
-    const onAbort = () => {
-      timers.forEach((id) => clearTimeout(id));
-      reject(new DOMException('Processing cancelled', 'AbortError'));
+    const onAbort = () => xhr.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const done = () => signal?.removeEventListener('abort', onAbort);
+
+    xhr.upload.onprogress = (event) => {
+      if (!event.lengthComputable) return;
+      const pct = Math.round((event.loaded / event.total) * UPLOAD_SHARE);
+      onProgress?.(Math.max(1, pct), `Uploading ${file.name}...`);
+    };
+    xhr.onload = () => {
+      done();
+      let body = null;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        // handled below
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && body?.jobId) {
+        resolve(body);
+      } else {
+        reject(new Error(body?.detail || `Upload failed (HTTP ${xhr.status}).`));
+      }
+    };
+    xhr.onerror = () => {
+      done();
+      reject(new Error('Could not reach the SoundClear backend. Is it running on port 8000?'));
+    };
+    xhr.onabort = () => {
+      done();
+      reject(abortError());
     };
 
-    signal?.addEventListener('abort', onAbort, { once: true });
+    xhr.open('POST', apiUrl('/api/jobs'));
+    xhr.send(form);
+  });
+}
 
-    const scheduleNext = () => {
-      if (signal?.aborted) return;
-      const stage = DEMO_STAGES[stepIndex];
-      onProgress?.(stage.progress, stage.label);
+function wait(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        reject(abortError());
+      },
+      { once: true }
+    );
+  });
+}
 
-      if (stepIndex === DEMO_STAGES.length - 1) {
-        signal?.removeEventListener('abort', onAbort);
-        resolve({
+/**
+ * Uploads the file, runs noise reduction on the backend, and resolves with the result:
+ * { jobId, previewUrl, downloadUrl, downloadFilename, enhancedPeaks, originalPeaks, ... }
+ */
+export async function runProcessingJob({ file, payload, onProgress, signal }) {
+  onProgress?.(1, 'Uploading media to the noise-reduction engine...');
+  const created = await uploadMedia({ file, payload, onProgress, signal });
+  const jobId = created.jobId;
+
+  try {
+    for (;;) {
+      if (signal?.aborted) throw abortError();
+      const response = await fetch(apiUrl(`/api/jobs/${jobId}`), { signal, cache: 'no-store' });
+      if (!response.ok) {
+        throw new Error(await readError(response, `Job status failed (HTTP ${response.status}).`));
+      }
+      const job = await response.json();
+      const pct = Math.round(UPLOAD_SHARE + (job.progress / 100) * (100 - UPLOAD_SHARE));
+      onProgress?.(Math.min(99, pct), job.stage);
+
+      if (job.status === 'completed') {
+        onProgress?.(100, job.stage);
+        const result = job.result;
+        return {
           status: 'completed',
-          isDemo: true,
-          canDownloadCleanedMedia: false,
+          jobId,
+          previewUrl: apiUrl(result.previewUrl),
+          downloadUrl: apiUrl(result.downloadUrl),
+          downloadFilename: result.downloadFilename,
+          outputFormat: result.outputFormat,
+          outputSizeBytes: result.outputSizeBytes,
+          enhancedPeaks: result.enhancedPeaks,
+          originalPeaks: result.originalPeaks,
           payload,
           completedAt: new Date().toISOString(),
-          notice:
-            'Demonstration mode complete. Original playback and waveform peaks are real; enhanced preview is a visual simulation because no backend noise-reduction engine is connected.',
-        });
-        return;
+          notice: `Noise reduction complete. ${job.stage}`,
+        };
       }
-
-      stepIndex += 1;
-      const timerId = setTimeout(scheduleNext, 380);
-      timers.push(timerId);
-    };
-
-    const initialTimer = setTimeout(scheduleNext, 180);
-    timers.push(initialTimer);
-  });
+      if (job.status === 'failed' || job.status === 'cancelled') {
+        throw new Error(job.error || 'Processing failed on the backend.');
+      }
+      await wait(POLL_INTERVAL_MS, signal);
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') deleteProcessingJob(jobId);
+    throw err;
+  }
 }

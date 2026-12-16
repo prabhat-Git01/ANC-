@@ -9,14 +9,14 @@ export const SAMPLE_RECORDINGS = [
     label: 'Sample: Voice + 60Hz Hum (WAV)',
     filename: 'voice-room-hum-sample.wav',
     url: '/samples/voice-room-hum-sample.wav',
-    description: 'Synthesized speech-cadence test signal with 60Hz room hum and broadband hiss.',
+    description: 'Synthesized speech with 60 Hz mains hum and broadband hiss.',
   },
   {
     id: 'sample-wind-bursts',
     label: 'Sample: Outdoor Wind Test (WAV)',
     filename: 'outdoor-wind-test-sample.wav',
     url: '/samples/outdoor-wind-test-sample.wav',
-    description: 'Synthesized vocal tone bursts with low-frequency rumble and wind noise.',
+    description: 'Synthesized speech with gusting low-frequency wind noise.',
   },
 ];
 

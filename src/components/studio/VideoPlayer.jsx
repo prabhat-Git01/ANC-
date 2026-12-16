@@ -4,7 +4,7 @@ import { formatDuration } from '../../utils/formatDuration';
 
 export function VideoPlayer({
   mediaRef,
-  objectUrl,
+  src,
   bindMediaEvents,
   isPlaying,
   duration,
@@ -19,7 +19,7 @@ export function VideoPlayer({
       <div className="video-stage">
         <video
           ref={mediaRef}
-          src={objectUrl}
+          src={src}
           className="video-element"
           playsInline
           preload="metadata"
@@ -46,9 +46,7 @@ export function VideoPlayer({
         </div>
 
         <div className="mono" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <span>
-            Audio Track: {activeVersion === 'enhanced' ? 'Enhanced (Demo)' : 'Original Source'}
-          </span>
+          <span>Audio Track: {activeVersion === 'enhanced' ? 'Enhanced' : 'Original Source'}</span>
           <span>·</span>
           <span>{formatDuration(duration)}</span>
         </div>
